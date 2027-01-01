@@ -153,14 +153,24 @@ func extractTarGz(archivePath, destDir string) error {
 
 		switch hdr.Typeflag {
 		case tar.TypeDir:
-			if err := os.MkdirAll(target, os.FileMode(hdr.Mode)&0o777); err != nil {
+			dirMode := (os.FileMode(hdr.Mode) & 0o777) | 0o755
+			if err := os.MkdirAll(target, dirMode); err != nil {
 				return err
 			}
 		case tar.TypeReg, tar.TypeRegA:
 			if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
 				return err
 			}
-			out, err := os.OpenFile(target, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, os.FileMode(hdr.Mode)&0o777)
+			// Flux source-controller tarballs may carry restrictive permissions
+			// (e.g. 0600). Normalize regular files to git-like 0644 / 0755 so
+			// COPY into non-root container images stays readable.
+			fileMode := os.FileMode(hdr.Mode) & 0o777
+			if fileMode&0o111 != 0 {
+				fileMode |= 0o755
+			} else {
+				fileMode |= 0o644
+			}
+			out, err := os.OpenFile(target, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, fileMode)
 			if err != nil {
 				return err
 			}
@@ -169,6 +179,9 @@ func extractTarGz(archivePath, destDir string) error {
 				return err
 			}
 			if err := out.Close(); err != nil {
+				return err
+			}
+			if err := os.Chmod(target, fileMode); err != nil {
 				return err
 			}
 		case tar.TypeSymlink:

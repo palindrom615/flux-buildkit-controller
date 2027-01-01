@@ -70,6 +70,13 @@ func TestFetchAndExtractSuccess(t *testing.T) {
 	if string(got) != "FROM scratch\n" {
 		t.Fatalf("unexpected Dockerfile content: %q", string(got))
 	}
+	info, err := os.Stat(filepath.Join(dest, "Dockerfile"))
+	if err != nil {
+		t.Fatalf("stat Dockerfile: %v", err)
+	}
+	if info.Mode().Perm()&0o044 != 0o044 {
+		t.Fatalf("expected world-readable permissions, got %o", info.Mode().Perm())
+	}
 }
 
 func TestFetchAndExtractDigestMismatch(t *testing.T) {
