@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	sourcev1 "github.com/fluxcd/source-controller/api/v1"
@@ -34,6 +36,12 @@ type ArtifactFetcher interface {
 	FetchAndExtract(ctx context.Context, artifactURL, expectedDigest, destDir string) error
 }
 
+type activeBuild struct {
+	revision   string
+	cancel     context.CancelFunc
+	superseded atomic.Bool
+}
+
 // ImageBuildReconciler reconciles an ImageBuild object.
 type ImageBuildReconciler struct {
 	client.Client
@@ -42,6 +50,9 @@ type ImageBuildReconciler struct {
 	Fetcher           ArtifactFetcher
 	Builder           builder.Builder
 	RequeueDependency time.Duration
+
+	mu           sync.Mutex
+	activeBuilds map[types.NamespacedName]*activeBuild
 }
 
 // +kubebuilder:rbac:groups=buildkit.contrib.fluxcd.io,resources=imagebuilds,verbs=get;list;watch;create;update;patch;delete
@@ -126,6 +137,12 @@ func (r *ImageBuildReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 	buildCtx, cancel := context.WithTimeout(ctx, obj.GetTimeout())
 	defer cancel()
 
+	var ab *activeBuild
+	if obj.ShouldCancelInProgress() {
+		ab = r.registerActiveBuild(req.NamespacedName, art.Revision, cancel)
+		defer r.clearActiveBuild(req.NamespacedName, ab)
+	}
+
 	tmpDir, err := os.MkdirTemp("", "flux-buildkit-src-*")
 	if err != nil {
 		return ctrl.Result{}, fmt.Errorf("create temp source dir: %w", err)
@@ -135,6 +152,9 @@ func (r *ImageBuildReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 	start := time.Now()
 
 	if err := r.Fetcher.FetchAndExtract(buildCtx, art.URL, art.Digest, tmpDir); err != nil {
+		if ab != nil && ab.superseded.Load() {
+			return r.handleSuperseded(ctx, &obj, art.Revision)
+		}
 		r.markFailed(ctx, &obj, v1alpha1.ArtifactFailedReason, err.Error(), requestedAt)
 		return ctrl.Result{}, fmt.Errorf("fetch artifact: %w", err)
 	}
@@ -147,6 +167,9 @@ func (r *ImageBuildReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 
 	result, err := r.Builder.Build(buildCtx, buildReq)
 	if err != nil {
+		if ab != nil && ab.superseded.Load() {
+			return r.handleSuperseded(ctx, &obj, art.Revision)
+		}
 		r.markFailed(ctx, &obj, v1alpha1.BuildFailedReason, err.Error(), requestedAt)
 		return ctrl.Result{}, err
 	}
@@ -345,8 +368,60 @@ func sourceIndexValue(kind, namespace, name string) string {
 	return fmt.Sprintf("%s/%s/%s", kind, namespace, name)
 }
 
+func (r *ImageBuildReconciler) registerActiveBuild(key types.NamespacedName, revision string, cancel context.CancelFunc) *activeBuild {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.activeBuilds == nil {
+		r.activeBuilds = make(map[types.NamespacedName]*activeBuild)
+	}
+	ab := &activeBuild{
+		revision: revision,
+		cancel:   cancel,
+	}
+	r.activeBuilds[key] = ab
+	return ab
+}
+
+func (r *ImageBuildReconciler) clearActiveBuild(key types.NamespacedName, ab *activeBuild) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if cur, ok := r.activeBuilds[key]; ok && cur == ab {
+		delete(r.activeBuilds, key)
+	}
+}
+
+func (r *ImageBuildReconciler) cancelIfSuperseded(key types.NamespacedName, newRevision string) {
+	if newRevision == "" {
+		return
+	}
+	r.mu.Lock()
+	ab := r.activeBuilds[key]
+	r.mu.Unlock()
+	if ab != nil && ab.revision != newRevision {
+		ab.superseded.Store(true)
+		ab.cancel()
+	}
+}
+
+func (r *ImageBuildReconciler) handleSuperseded(ctx context.Context, obj *v1alpha1.ImageBuild, revision string) (ctrl.Result, error) {
+	logger := log.FromContext(ctx)
+	msg := fmt.Sprintf("Canceled build for revision %s because a newer revision arrived", revision)
+	logger.Info(msg)
+	r.setCondition(obj, v1alpha1.ReadyCondition, metav1.ConditionFalse, v1alpha1.BuildCanceledReason, msg)
+	_ = r.Status().Update(ctx, obj)
+	if r.EventRecorder != nil {
+		r.EventRecorder.Eventf(obj, nil, corev1.EventTypeNormal, v1alpha1.BuildCanceledReason, "Build", "%s", msg)
+	}
+	return ctrl.Result{Requeue: true}, nil
+}
+
 func (r *ImageBuildReconciler) requestsForSource(kind string) handler.MapFunc {
 	return func(ctx context.Context, obj client.Object) []reconcile.Request {
+		newRev := ""
+		if src, ok := obj.(sourcev1.Source); ok && src.GetArtifact() != nil {
+			newRev = src.GetArtifact().Revision
+		}
+
 		var list v1alpha1.ImageBuildList
 		if err := r.List(ctx, &list, client.MatchingFields{
 			sourceRefIndexKey: sourceIndexValue(kind, obj.GetNamespace(), obj.GetName()),
@@ -356,12 +431,14 @@ func (r *ImageBuildReconciler) requestsForSource(kind string) handler.MapFunc {
 
 		reqs := make([]reconcile.Request, 0, len(list.Items))
 		for _, item := range list.Items {
-			reqs = append(reqs, reconcile.Request{
-				NamespacedName: types.NamespacedName{
-					Namespace: item.Namespace,
-					Name:      item.Name,
-				},
-			})
+			key := types.NamespacedName{
+				Namespace: item.Namespace,
+				Name:      item.Name,
+			}
+			if item.ShouldCancelInProgress() {
+				r.cancelIfSuperseded(key, newRev)
+			}
+			reqs = append(reqs, reconcile.Request{NamespacedName: key})
 		}
 		return reqs
 	}

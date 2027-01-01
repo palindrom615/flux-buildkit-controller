@@ -135,6 +135,11 @@ func (in *ImageBuildSpec) DeepCopyInto(out *ImageBuildSpec) {
 		*out = new(metav1.Duration)
 		**out = **in
 	}
+	if in.CancelInProgress != nil {
+		in, out := &in.CancelInProgress, &out.CancelInProgress
+		*out = new(bool)
+		**out = **in
+	}
 	out.SourceRef = in.SourceRef
 	if in.Platforms != nil {
 		in, out := &in.Platforms, &out.Platforms

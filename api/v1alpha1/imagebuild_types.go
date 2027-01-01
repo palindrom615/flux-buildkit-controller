@@ -20,6 +20,7 @@ const (
 	// Condition reasons.
 	BuildSucceededReason = "BuildSucceeded"
 	BuildFailedReason    = "BuildFailed"
+	BuildCanceledReason  = "BuildCanceled"
 	BuildingReason       = "Building"
 	SourceNotReadyReason = "SourceNotReady"
 	ArtifactFailedReason = "ArtifactFailed"
@@ -108,6 +109,11 @@ type ImageBuildSpec struct {
 	// Suspend tells the controller to suspend reconciliation for this ImageBuild.
 	// +optional
 	Suspend bool `json:"suspend,omitempty"`
+
+	// CancelInProgress cancels an in-progress build when the referenced Flux source
+	// produces a newer revision. Defaults to true.
+	// +optional
+	CancelInProgress *bool `json:"cancelInProgress,omitempty"`
 
 	// SourceRef references the Flux source artifact containing the build context and Dockerfile.
 	// +required
@@ -242,6 +248,14 @@ func (in *ImageBuild) ShouldPush() bool {
 		return true
 	}
 	return *in.Spec.Push
+}
+
+// ShouldCancelInProgress returns true unless spec.cancelInProgress is explicitly false.
+func (in *ImageBuild) ShouldCancelInProgress() bool {
+	if in.Spec.CancelInProgress == nil {
+		return true
+	}
+	return *in.Spec.CancelInProgress
 }
 
 // +kubebuilder:object:root=true

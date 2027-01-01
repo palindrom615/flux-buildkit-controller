@@ -234,3 +234,93 @@ func TestImageBuildSuspendedSkips(t *testing.T) {
 		t.Fatalf("expected 0 builds for suspended resource, got %d", bldr.calls)
 	}
 }
+
+type blockingBuilder struct {
+	started chan struct{}
+}
+
+func (b *blockingBuilder) Build(ctx context.Context, _ builder.BuildRequest) (*builder.BuildResult, error) {
+	close(b.started)
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
+
+func TestImageBuildCancelInProgressOnNewerRevision(t *testing.T) {
+	s := newTestScheme(t)
+
+	gitRepo := &sourcev1.GitRepository{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "demo-repo",
+			Namespace: "flux-system",
+		},
+		Status: sourcev1.GitRepositoryStatus{
+			Artifact: &meta.Artifact{
+				URL:      "http://source-controller.flux-system.svc.cluster.local/gitrepository/flux-system/demo-repo/old.tar.gz",
+				Revision: "main@sha1:1111111111111111111111111111111111111111",
+			},
+		},
+	}
+
+	ib := &v1alpha1.ImageBuild{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:       "cancel-demo",
+			Namespace:  "flux-system",
+			Generation: 1,
+		},
+		Spec: v1alpha1.ImageBuildSpec{
+			Interval: metav1.Duration{Duration: 5 * time.Minute},
+			SourceRef: v1alpha1.CrossNamespaceSourceReference{
+				Kind: sourcev1.GitRepositoryKind,
+				Name: "demo-repo",
+			},
+			Image: "ghcr.io/palindrom615/cancel-demo",
+		},
+	}
+
+	cl := fake.NewClientBuilder().
+		WithScheme(s).
+		WithStatusSubresource(&v1alpha1.ImageBuild{}).
+		WithObjects(gitRepo, ib).
+		Build()
+
+	bldr := &blockingBuilder{started: make(chan struct{})}
+	rec := &ImageBuildReconciler{
+		Client:  cl,
+		Scheme:  s,
+		Fetcher: &fakeFetcher{},
+		Builder: bldr,
+	}
+
+	key := types.NamespacedName{Namespace: "flux-system", Name: "cancel-demo"}
+	type outcome struct {
+		res ctrl.Result
+		err error
+	}
+	done := make(chan outcome, 1)
+	go func() {
+		res, err := rec.Reconcile(context.Background(), ctrl.Request{NamespacedName: key})
+		done <- outcome{res: res, err: err}
+	}()
+
+	<-bldr.started
+
+	// Simulate newer revision arriving from Flux source-controller.
+	rec.cancelIfSuperseded(key, "main@sha1:2222222222222222222222222222222222222222")
+
+	out := <-done
+	if out.err != nil {
+		t.Fatalf("expected nil error on superseded cancel, got: %v", out.err)
+	}
+	if !out.res.Requeue {
+		t.Fatal("expected Requeue=true after canceling superseded build")
+	}
+
+	var updated v1alpha1.ImageBuild
+	if err := cl.Get(context.Background(), key, &updated); err != nil {
+		t.Fatal(err)
+	}
+	cond := apimeta.FindStatusCondition(updated.Status.Conditions, v1alpha1.ReadyCondition)
+	if cond == nil || cond.Reason != v1alpha1.BuildCanceledReason {
+		t.Fatalf("expected Ready condition with reason %s, got %+v", v1alpha1.BuildCanceledReason, cond)
+	}
+}

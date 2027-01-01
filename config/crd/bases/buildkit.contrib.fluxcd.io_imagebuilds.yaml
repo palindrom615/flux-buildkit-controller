@@ -62,6 +62,9 @@ spec:
                 suspend:
                   description: Suspend reconciliation for this ImageBuild.
                   type: boolean
+                cancelInProgress:
+                  description: Cancel an in-progress build when the referenced Flux source produces a newer revision (defaults to true).
+                  type: boolean
                 sourceRef:
                   description: Flux source artifact containing the build context and Dockerfile.
                   type: object
