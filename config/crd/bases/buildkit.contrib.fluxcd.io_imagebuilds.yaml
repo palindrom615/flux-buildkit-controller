@@ -1,0 +1,202 @@
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: imagebuilds.buildkit.contrib.fluxcd.io
+spec:
+  group: buildkit.contrib.fluxcd.io
+  names:
+    kind: ImageBuild
+    listKind: ImageBuildList
+    plural: imagebuilds
+    shortNames:
+      - ib
+      - imgbuild
+    singular: imagebuild
+  scope: Namespaced
+  versions:
+    - name: v1alpha1
+      served: true
+      storage: true
+      subresources:
+        status: {}
+      additionalPrinterColumns:
+        - name: Image
+          type: string
+          jsonPath: .status.lastBuiltImage
+        - name: Revision
+          type: string
+          jsonPath: .status.lastBuiltRevision
+        - name: Ready
+          type: string
+          jsonPath: .status.conditions[?(@.type=="Ready")].status
+        - name: Status
+          type: string
+          jsonPath: .status.conditions[?(@.type=="Ready")].message
+        - name: Age
+          type: date
+          jsonPath: .metadata.creationTimestamp
+      schema:
+        openAPIV3Schema:
+          description: ImageBuild defines a declarative container image build from a Flux source using BuildKit.
+          type: object
+          properties:
+            apiVersion:
+              type: string
+            kind:
+              type: string
+            metadata:
+              type: object
+            spec:
+              type: object
+              required:
+                - interval
+                - sourceRef
+                - image
+              properties:
+                interval:
+                  description: Interval at which to reconcile the ImageBuild.
+                  type: string
+                timeout:
+                  description: Timeout for a single BuildKit solve operation (defaults to 15m).
+                  type: string
+                suspend:
+                  description: Suspend reconciliation for this ImageBuild.
+                  type: boolean
+                sourceRef:
+                  description: Flux source artifact containing the build context and Dockerfile.
+                  type: object
+                  required:
+                    - kind
+                    - name
+                  properties:
+                    kind:
+                      type: string
+                      enum:
+                        - GitRepository
+                        - OCIRepository
+                        - Bucket
+                    name:
+                      type: string
+                    namespace:
+                      type: string
+                context:
+                  description: Build context directory relative to source root.
+                  type: string
+                  default: "."
+                dockerfile:
+                  description: Dockerfile path relative to context.
+                  type: string
+                  default: Dockerfile
+                target:
+                  description: Target stage for multi-stage Dockerfiles.
+                  type: string
+                platforms:
+                  description: Target platforms to build for (e.g. linux/amd64, linux/arm64).
+                  type: array
+                  items:
+                    type: string
+                buildArgs:
+                  description: Key-value build arguments passed to BuildKit.
+                  type: object
+                  additionalProperties:
+                    type: string
+                image:
+                  description: Destination image repository without tag.
+                  type: string
+                tags:
+                  description: Go templates rendered into OCI image tags.
+                  type: array
+                  items:
+                    type: string
+                push:
+                  description: Push built image to registry (defaults to true).
+                  type: boolean
+                insecureRegistry:
+                  description: Allow pushing to a plain HTTP registry.
+                  type: boolean
+                registryAuthSecretRef:
+                  description: Reference to a kubernetes.io/dockerconfigjson Secret in the same namespace.
+                  type: object
+                  required:
+                    - name
+                  properties:
+                    name:
+                      type: string
+                cache:
+                  description: BuildKit cache import/export specifications.
+                  type: object
+                  properties:
+                    from:
+                      type: array
+                      items:
+                        type: string
+                    to:
+                      type: array
+                      items:
+                        type: string
+                buildkit:
+                  description: Per-resource buildkitd connection overrides.
+                  type: object
+                  properties:
+                    address:
+                      type: string
+                    serverName:
+                      type: string
+                    tlsSecretRef:
+                      type: object
+                      required:
+                        - name
+                      properties:
+                        name:
+                          type: string
+            status:
+              type: object
+              properties:
+                observedGeneration:
+                  type: integer
+                  format: int64
+                lastHandledReconcileAt:
+                  type: string
+                lastAttemptedRevision:
+                  type: string
+                lastBuiltRevision:
+                  type: string
+                lastBuiltImage:
+                  type: string
+                lastBuiltDigest:
+                  type: string
+                lastBuiltTags:
+                  type: array
+                  items:
+                    type: string
+                lastBuildDuration:
+                  type: string
+                conditions:
+                  type: array
+                  items:
+                    type: object
+                    required:
+                      - type
+                      - status
+                      - reason
+                      - message
+                      - lastTransitionTime
+                    properties:
+                      type:
+                        type: string
+                      status:
+                        type: string
+                        enum:
+                          - "True"
+                          - "False"
+                          - Unknown
+                      observedGeneration:
+                        type: integer
+                        format: int64
+                      lastTransitionTime:
+                        type: string
+                        format: date-time
+                      reason:
+                        type: string
+                      message:
+                        type: string

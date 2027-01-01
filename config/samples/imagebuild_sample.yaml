@@ -1,0 +1,43 @@
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: GitRepository
+metadata:
+  name: my-app
+  namespace: flux-system
+spec:
+  interval: 1m
+  url: https://github.com/example/my-app
+  ref:
+    branch: main
+---
+apiVersion: buildkit.contrib.fluxcd.io/v1alpha1
+kind: ImageBuild
+metadata:
+  name: my-app
+  namespace: flux-system
+spec:
+  interval: 10m
+  timeout: 15m
+  sourceRef:
+    kind: GitRepository
+    name: my-app
+  context: "."
+  dockerfile: "Dockerfile"
+  platforms:
+    - linux/amd64
+  buildArgs:
+    APP_ENV: production
+  image: ghcr.io/example/my-app
+  tags:
+    - "{{ .ShortRevision }}"
+    - "{{ .Branch }}"
+  registryAuthSecretRef:
+    name: ghcr-auth
+  cache:
+    from:
+      - type=registry,ref=ghcr.io/example/my-app:buildcache
+    to:
+      - type=registry,ref=ghcr.io/example/my-app:buildcache,mode=max
+  buildkit:
+    address: tcp://buildkitd.buildkit.svc.cluster.local:1234
+    tlsSecretRef:
+      name: buildkit-client-tls
