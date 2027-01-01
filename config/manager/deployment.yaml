@@ -23,6 +23,9 @@ spec:
       containers:
         - name: manager
           image: ghcr.io/palindrom615/flux-buildkit-controller:latest
+          env:
+            - name: DOCKER_CONFIG
+              value: /tmp/.docker
           args:
             - --leader-elect
             - --buildkit-address=tcp://buildkitd.buildkit.svc.cluster.local:1234
