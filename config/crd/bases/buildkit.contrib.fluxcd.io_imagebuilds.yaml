@@ -149,6 +149,24 @@ spec:
                       properties:
                         name:
                           type: string
+                outputConfigMap:
+                  description: Optionally write the built tag, image, or digest into a ConfigMap in the same namespace.
+                  type: object
+                  required:
+                    - name
+                    - key
+                  properties:
+                    name:
+                      type: string
+                    key:
+                      type: string
+                    field:
+                      type: string
+                      enum:
+                        - tag
+                        - image
+                        - digest
+                      default: tag
             status:
               type: object
               properties:

@@ -49,6 +49,7 @@ type ImageBuildReconciler struct {
 // +kubebuilder:rbac:groups=buildkit.contrib.fluxcd.io,resources=imagebuilds/finalizers,verbs=update
 // +kubebuilder:rbac:groups=source.toolkit.fluxcd.io,resources=gitrepositories;ocirepositories;buckets,verbs=get;list;watch
 // +kubebuilder:rbac:groups="",resources=secrets,verbs=get;list;watch
+// +kubebuilder:rbac:groups="",resources=configmaps,verbs=get;list;watch;create;update;patch
 // +kubebuilder:rbac:groups="",resources=events,verbs=create;patch
 // +kubebuilder:rbac:groups=events.k8s.io,resources=events,verbs=create;patch
 
@@ -156,6 +157,13 @@ func (r *ImageBuildReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 		primaryImage = result.Images[0]
 	}
 
+	if obj.Spec.OutputConfigMap != nil {
+		if err := r.syncOutputConfigMap(ctx, &obj, tags, primaryImage, result.Digest); err != nil {
+			r.markFailed(ctx, &obj, v1alpha1.BuildFailedReason, fmt.Sprintf("update outputConfigMap: %v", err), requestedAt)
+			return ctrl.Result{}, err
+		}
+	}
+
 	obj.Status.ObservedGeneration = obj.Generation
 	obj.Status.LastHandledReconcileAt = requestedAt
 	obj.Status.LastBuiltRevision = art.Revision
@@ -261,6 +269,53 @@ func (r *ImageBuildReconciler) prepareBuildRequest(ctx context.Context, obj *v1a
 	}
 
 	return req, nil
+}
+
+func (r *ImageBuildReconciler) syncOutputConfigMap(ctx context.Context, obj *v1alpha1.ImageBuild, tags []string, primaryImage, digest string) error {
+	out := obj.Spec.OutputConfigMap
+	if out.Name == "" || out.Key == "" {
+		return fmt.Errorf("outputConfigMap.name and outputConfigMap.key must be set")
+	}
+
+	var value string
+	switch out.Field {
+	case "", "tag":
+		if len(tags) > 0 {
+			value = tags[0]
+		}
+	case "image":
+		value = primaryImage
+	case "digest":
+		value = digest
+	default:
+		return fmt.Errorf("unsupported outputConfigMap.field %q", out.Field)
+	}
+
+	var cm corev1.ConfigMap
+	key := types.NamespacedName{Namespace: obj.Namespace, Name: out.Name}
+	err := r.Get(ctx, key, &cm)
+	if apierrors.IsNotFound(err) {
+		cm = corev1.ConfigMap{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:      out.Name,
+				Namespace: obj.Namespace,
+			},
+			Data: map[string]string{
+				out.Key: value,
+			},
+		}
+		return r.Create(ctx, &cm)
+	}
+	if err != nil {
+		return err
+	}
+
+	patch := client.MergeFrom(cm.DeepCopy())
+	if cm.Data == nil {
+		cm.Data = make(map[string]string)
+	}
+	cm.Data[out.Key] = value
+	return r.Patch(ctx, &cm, patch)
 }
 
 func (r *ImageBuildReconciler) markFailed(ctx context.Context, obj *v1alpha1.ImageBuild, reason, message, requestedAt string) {

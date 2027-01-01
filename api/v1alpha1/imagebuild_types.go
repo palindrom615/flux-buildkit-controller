@@ -62,6 +62,24 @@ type BuildCache struct {
 	To []string `json:"to,omitempty"`
 }
 
+// OutputConfigMap configures writing the built image reference, tag, or digest
+// into a ConfigMap in the same namespace (useful for Flux HelmRelease valuesFrom).
+type OutputConfigMap struct {
+	// Name of the ConfigMap to create or update in the ImageBuild's namespace.
+	// +required
+	Name string `json:"name"`
+
+	// Key in ConfigMap.data to set.
+	// +required
+	Key string `json:"key"`
+
+	// Field selects which build output to write: "tag" (default), "image", or "digest".
+	// +kubebuilder:validation:Enum=tag;image;digest
+	// +kubebuilder:default="tag"
+	// +optional
+	Field string `json:"field,omitempty"`
+}
+
 // BuildKitConfig overrides the controller's default buildkitd connection settings.
 type BuildKitConfig struct {
 	// Address of the buildkitd daemon (e.g. "tcp://buildkitd.buildkit.svc.cluster.local:1234").
@@ -146,6 +164,11 @@ type ImageBuildSpec struct {
 	// BuildKit overrides the default buildkitd connection settings for this build.
 	// +optional
 	BuildKit *BuildKitConfig `json:"buildkit,omitempty"`
+
+	// OutputConfigMap optionally writes the built tag, image, or digest into a ConfigMap
+	// so downstream Flux HelmReleases can consume it via spec.valuesFrom.
+	// +optional
+	OutputConfigMap *OutputConfigMap `json:"outputConfigMap,omitempty"`
 }
 
 // ImageBuildStatus defines the observed state of an ImageBuild.

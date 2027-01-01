@@ -109,6 +109,10 @@ func TestImageBuildReconcileLifecycle(t *testing.T) {
 			Image:                 "ghcr.io/palindrom615/demo-app",
 			Tags:                  []string{"{{ .ShortRevision }}", "latest"},
 			RegistryAuthSecretRef: &v1alpha1.LocalObjectReference{Name: "regcred"},
+			OutputConfigMap: &v1alpha1.OutputConfigMap{
+				Name: "demo-tags",
+				Key:  "app",
+			},
 		},
 	}
 
@@ -156,6 +160,14 @@ func TestImageBuildReconcileLifecycle(t *testing.T) {
 	}
 	if updated.Status.LastBuiltDigest != "sha256:abcdef123456" {
 		t.Fatalf("LastBuiltDigest = %q", updated.Status.LastBuiltDigest)
+	}
+
+	var outCM corev1.ConfigMap
+	if err := cl.Get(context.Background(), types.NamespacedName{Namespace: "flux-system", Name: "demo-tags"}, &outCM); err != nil {
+		t.Fatalf("expected output ConfigMap to be created: %v", err)
+	}
+	if outCM.Data["app"] != "0123456789ab" {
+		t.Fatalf("output ConfigMap data[app] = %q, want 0123456789ab", outCM.Data["app"])
 	}
 
 	// 2. Second reconcile with same revision & generation skips rebuild.

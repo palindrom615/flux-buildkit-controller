@@ -173,6 +173,11 @@ func (in *ImageBuildSpec) DeepCopyInto(out *ImageBuildSpec) {
 		*out = new(BuildKitConfig)
 		(*in).DeepCopyInto(*out)
 	}
+	if in.OutputConfigMap != nil {
+		in, out := &in.OutputConfigMap, &out.OutputConfigMap
+		*out = new(OutputConfigMap)
+		**out = **in
+	}
 }
 
 // DeepCopy creates a new ImageBuildSpec with a deep copy of all fields.
@@ -213,6 +218,21 @@ func (in *ImageBuildStatus) DeepCopy() *ImageBuildStatus {
 		return nil
 	}
 	out := new(ImageBuildStatus)
+	in.DeepCopyInto(out)
+	return out
+}
+
+// DeepCopyInto copies all properties of this object into another object of the same type.
+func (in *OutputConfigMap) DeepCopyInto(out *OutputConfigMap) {
+	*out = *in
+}
+
+// DeepCopy creates a new OutputConfigMap with a deep copy of all fields.
+func (in *OutputConfigMap) DeepCopy() *OutputConfigMap {
+	if in == nil {
+		return nil
+	}
+	out := new(OutputConfigMap)
 	in.DeepCopyInto(out)
 	return out
 }

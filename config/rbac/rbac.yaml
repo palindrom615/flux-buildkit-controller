@@ -55,6 +55,17 @@ rules:
       - watch
   - apiGroups:
       - ""
+    resources:
+      - configmaps
+    verbs:
+      - get
+      - list
+      - watch
+      - create
+      - update
+      - patch
+  - apiGroups:
+      - ""
       - events.k8s.io
     resources:
       - events
